@@ -1,10 +1,10 @@
-from datetime import datetime
-from django.utils.timezone import utc
+from django.utils import timezone
 
 from django.utils.html import strip_tags
 from django.db import models
 
 from actionitems.settings import *
+from actionitems.signals import done_status_changed
 
 
 class ActionItem(models.Model):
@@ -13,7 +13,7 @@ class ActionItem(models.Model):
     deadline = models.DateField(null=True, blank=True)
     completed_on = models.DateTimeField(null=True, blank=True, editable=False)
     done = models.BooleanField(default=False)
-    created_on = models.DateTimeField(default=datetime.utcnow().replace(tzinfo=utc))
+    created_on = models.DateTimeField(default=timezone.now)
     updated_on = models.DateTimeField(null=True, blank=True)
     manager = models.CharField(max_length=10, choices=MANAGER_LIST, default=MANAGER_LIST[0][0])
 
@@ -21,15 +21,23 @@ class ActionItem(models.Model):
     if USE_ORIGIN_MODEL:
         origin = models.ForeignKey(ORIGIN_MODEL, null=True, blank=True)
 
-    def handle_done(self, actionitem):
-        if not actionitem.done:
-            actionitem.completed_on = None
-        if actionitem.done and not actionitem.completed_on:
-            actionitem.completed_on = datetime.utcnow().replace(tzinfo=utc)
-        return actionitem
+    def handle_done(self):
+        self.handle_done_status_change()
+        if not self.done:
+            self.completed_on = None
+        if self.done and not self.completed_on:
+            self.completed_on = timezone.now()
+
+    def handle_done_status_change(self):
+        if not self.pk and self.done:
+            done_status_changed.send(self)
+        elif self.pk:
+            old_action_item = ActionItem.objects.get(pk=self.id)
+            if old_action_item.done != self.done:
+                done_status_changed.send(self)
 
     def save(self, *args, **kwargs):
-        self.handle_done(self)
+        self.handle_done()
         super(ActionItem, self).save(*args, **kwargs)
 
     def title(self):
